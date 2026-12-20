@@ -1,8 +1,38 @@
 <!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>台股日誌</title>
 <style>
-*{box-sizing:border-box}body{background:#f3f6f8;color:#17334a;font:16px/1.6 system-ui;margin:0}main{max-width:980px;margin:auto;padding:4vw 18px}header,section,form{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:27px}h2{font-size:19px;margin:0 auto 0 0}article,section{padding:22px;border-radius:18px;margin:15px 0;background:white}section{background:#103449;color:white;padding:30px}section div{flex:1;min-width:175px}strong{display:block;font-size:26px}small,p,label{font-size:14px;color:#53697b}label{flex:1;min-width:130px}form{align-items:end;margin-top:15px}input,select,button{font:inherit;padding:9px 12px;border-radius:9px;border:1px solid #ced9df;background:white;color:inherit;max-width:100%}input{width:100%;display:block;color:#17334a}button{cursor:pointer;color:#076e67}button[type=submit]{background:#08746a;color:white;border-color:transparent}button:hover{filter:brightness(.93)}table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:right}td,th{padding:13px 10px;border-bottom:1px solid #e9eef2}th{font-size:14px;color:#53697b}td:first-child,th:first-child{text-align:left}.up{color:#c53748}.down{color:#00805d}section .up{color:#ff9e99}section .down{color:#68e1bb}.scroll{overflow:auto}summary{cursor:pointer;font-weight:bold}svg{width:100%;height:110px;margin-top:20px}#range{display:flex;justify-content:space-between}
+*{box-sizing:border-box}body{background:#f3f6f8;color:#17334a;font:1rem/1.6 system-ui;margin:0}main{max-width:980px;margin:auto;padding:4vw 18px}header,section,form{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:1.5rem}h2{font-size:1.2rem;margin:0 auto 0 0}article,section{padding:22px;border-radius:18px;margin:15px 0;background:white}section{background:#103449;color:white;padding:30px}section div{flex:1;min-width:175px}strong{display:block;font-size:1.45rem}small,p,label{font-size:1rem;color:#53697b}label{flex:1;min-width:130px}form{align-items:end;margin-top:15px}input,select,button{font:inherit;padding:9px 12px;border-radius:9px;border:1px solid #ced9df;background:white;color:inherit;max-width:100%}input{width:100%;display:block;color:#17334a}button{cursor:pointer;color:#076e67}button[type=submit]{background:#08746a;color:white;border-color:transparent}button:hover{filter:brightness(.93)}table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:right}td,th{padding:13px 10px;border-bottom:1px solid #e9eef2}th{font-size:1rem;color:#53697b}td:first-child,th:first-child{text-align:left}.up{color:#c53748}.down{color:#00805d}section .up{color:#ff9e99}section .down{color:#68e1bb}.scroll{overflow:auto}summary{cursor:pointer;font-weight:bold}svg{width:100%;height:110px;margin-top:20px}#range{display:flex;justify-content:space-between}
+
+.sizes{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;background:#e1efee;padding:12px;border-radius:16px}
+.sizes button{min-height:48px;font-weight:bold;border-color:#08746a}
+#larger{background:#07675e;color:white}
+.sizes button:disabled{background:#eee;color:#555;border-color:#aaa}
+output{text-align:center}
+section div{flex-basis:12rem;overflow-wrap:anywhere}
+label{min-width:min(100%,11rem)}
+#range{flex-wrap:wrap;gap:8px}
+.scroll{container-type:inline-size}
+@container (max-width: 49rem){
+ table,tbody,tr{display:block;white-space:normal}
+ tr:first-child{display:none}
+ tr{margin:16px 0;border:1px solid #ced9df;border-radius:12px;overflow:hidden}
+ td,td:first-child{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;text-align:right;overflow-wrap:anywhere;padding:8px 12px}
+ td:before{content:attr(data-label);color:#43576a}
+ td:first-child{background:#e1efee;font-weight:bold}
+ td:last-child{border:0}
+}
+@media(max-width:540px){
+ main{padding:12px}article,section{padding:14px}
+ output{order:-1;width:100%}
+ .sizes button{flex:1;padding:8px 2px}
+ form>*{width:100%}
+}
 </style>
 <main><header><h1>台股日誌</h1><button id="download">匯出 CSV ↓</button></header>
+<div class="sizes" role="group" aria-label="調整字體大小">
+<button id="smaller">字小一點</button>
+<output id="sizeLabel" aria-live="polite"></output>
+<button id="larger">字大一點</button>
+</div>
 <header><p id="status">正在同步上市、上櫃收盤價…</p><button onclick="sync()">更新行情</button></header><section><div>持股市值 · NT$<strong id="value"></strong></div><div>累計未實現損益<strong id="profit"></strong></div><div>總報酬率<strong id="rate"></strong></div></section>
 <article><details id="add"><summary>＋ 新增持股</summary><form id="holding">
 <label>股票代號<input id="symbol" required pattern="[0-9]{4}[A-Za-z0-9]{0,2}" placeholder="例如 2330"></label>
@@ -15,6 +45,24 @@
 <p>資料只存於此瀏覽器，清除瀏覽資料可能遺失紀錄。請定期匯出備份。</p></main>
 <script>
 const $=id=>document.getElementById(id), key='twStockDiary.v2'
+const sizeKey='twStockDiary.font'
+const levels=[100,112.5,125,150,175,200]
+let level=levels.indexOf(Number(localStorage.getItem(sizeKey)))
+if(level<0)level=2
+function applySize(){
+ document.documentElement.style.fontSize=levels[level]+'%'
+ $('sizeLabel').textContent='字體大小 '+levels[level]+'%'
+ $('smaller').disabled=level===0
+ $('larger').disabled=level===levels.length-1
+}
+for(const [id,step] of [['smaller',-1],['larger',1]]){
+ $(id).onclick=()=>{
+  level+=step
+  applySize()
+  localStorage.setItem(sizeKey,levels[level])
+ }
+}
+applySize()
 let data=JSON.parse(localStorage.getItem(key)||'[]')
 const now=new Date()
 $('start').max=$('start').value=$('day').max=$('day').value=new Date(now-now.getTimezoneOffset()*60000).toISOString().slice(0,10)
@@ -44,7 +92,7 @@ async function sync(){
 }
 const dates=s=>Object.keys(s.prices).sort()
 const current=()=>data[$('pick').selectedIndex]
-function table(headers,rows){return '<table><tr>'+headers.split(' ').map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</table>'}
+function table(headers,rows){return '<table><tr>'+headers.split(' ').map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.map(row=>'<tr>'+row.map((x,i)=>'<td data-label="'+headers.split(' ')[i]+'">'+x+'</td>').join('')+'</tr>').join('')+'</table>'}
 function save(i){
 try{localStorage.setItem(key,JSON.stringify(data))}catch{alert('儲存失敗，請檢查瀏覽器儲存空間與權限。');location.reload();return}
 render(i)}
