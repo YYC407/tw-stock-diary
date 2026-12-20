@@ -41,7 +41,9 @@ label{min-width:min(100%,11rem)}
 <div class="scroll" id="list"></div><small>尚無收盤價時以成本估算。每檔採用其最新紀錄，未計股息及稅費。</small></article>
 <article id="journal" hidden><header><h2>每日收盤紀錄</h2><select id="pick" aria-label="選擇股票"></select></header>
 <details><summary>手動補登或修正收盤價</summary><form id="entry"><label>交易日期<input type="date" id="day" required></label><label>每股收盤價<input id="price" type="number" min="0.0001" step="any" required></label><button type="submit">儲存收盤價</button></form>
-</details><div id="chart"></div><p>漲跌依交易所公布的參考價計算。手動補登以相鄰紀錄比較，可能跨日。自動行情自網站建置日起累積。</p><div id="history" class="scroll"></div></article>
+</details><header style="margin-top:20px"><h2>收盤價走勢</h2>
+<select id="period" aria-label="走勢期間"><option value="month">近一個月</option><option value="all">全部行情</option></select></header>
+<div id="chart"></div><p>漲跌依交易所公布的參考價計算。手動補登以相鄰紀錄比較，可能跨日。持股紀錄從買入日開始。</p><div id="history" class="scroll"></div></article>
 <p>資料只存於此瀏覽器，清除瀏覽資料可能遺失紀錄。請定期匯出備份。</p></main>
 <script>
 const $=id=>document.getElementById(id), key='twStockDiary.v2'
@@ -119,8 +121,39 @@ let v=vs[k],diff=market[s.name]?.changes?.[d]??null
 if(d in s.manual)diff=k?v-vs[k-1]:null
 return [d,fmt(v),change(diff),change(diff!=null&&v>diff?diff/(v-diff)*100:null,true),change(diff==null?null:diff*s.qty),change((v-s.cost)*s.qty),'<button onclick="erase('+k+')">刪除</button>']
 }).reverse())
-let lo=Math.min(...vs),hi=Math.max(...vs)
-$('chart').innerHTML=vs.length<2?'<p>記錄兩天後即可查看收盤走勢。</p>':'<svg viewBox="0 0 800 110" preserveAspectRatio="none" aria-label="收盤價走勢"><polyline fill="none" stroke="#08746a" stroke-width="3" vector-effect="non-scaling-stroke" points="'+vs.map((v,k)=>[800*k/(vs.length-1),hi===lo?55:100-90*(v-lo)/(hi-lo)].join(',')).join(' ')+'"/></svg><small id="range"><span>'+ds[0]+'</span>最低 '+fmt(lo)+' · 最高 '+fmt(hi)+'<span>'+ds.at(-1)+'</span></small>'
+drawChart()
+}
+$('period').onchange=drawChart
+function drawChart(){
+ const stock=current()
+ const prices={...market[stock.name]?.prices,...stock.manual}
+ for(const day of stock.hidden)delete prices[day]
+ const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'})
+ const start=new Date(today)
+ const lastDay=new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth(),0)).getUTCDate()
+ start.setUTCMonth(start.getUTCMonth()-1,Math.min(lastDay,start.getUTCDate()))
+ const from=$('period').value==='month'?start.toISOString().slice(0,10):''
+ const days=Object.keys(prices).filter(d=>d>=from&&d<=today).sort()
+ const values=days.map(d=>prices[d])
+ const chart=$('chart')
+ if(days.length<2){
+  chart.textContent='這段期間的收盤價不足兩筆，請切換期間或稍後更新。'
+  return
+ }
+ const low=Math.min(...values),high=Math.max(...values)
+ const first=values[0],last=values.at(-1)
+ const points=values.map((v,i)=>[800*i/(values.length-1),high===low?90:165-150*(v-low)/(high-low)].join(',')).join(' ')
+ chart.innerHTML=`
+  <p>${days[0]} 至 ${days.at(-1)}（${days.length} 筆）<br>
+  收盤 ${fmt(first)} → ${fmt(last)} 元　期間漲跌 ${change((last-first)/first*100,true)}</p>
+  <div>最高 ${fmt(high)} 元</div>
+  <svg style="height:180px;margin:0;background:#f4faf9" viewBox="0 0 800 180" preserveAspectRatio="none" role="img" aria-label="收盤價從 ${fmt(first)} 元到 ${fmt(last)} 元">
+   <path d="M0 15H800 M0 90H800 M0 165H800" stroke="#c2dad6" stroke-dasharray="6 5"/>
+   <polyline fill="none" stroke="#07675e" stroke-width="4" stroke-linejoin="round" vector-effect="non-scaling-stroke" points="${points}"/>
+  </svg>
+  <div>最低 ${fmt(low)} 元</div>
+  <div id="range"><span>${days[0].slice(5)}</span><span>${days.at(-1).slice(5)}</span></div>
+  ${days[0]<stock.start?'<small>圖中包含買入前的股價，期間漲跌不代表個人損益。</small>':''}`
 }
 function removeStock(j){if(confirm('確定移除 '+data[j].name+' 和所有收盤紀錄？')){data.splice(j,1);save(0)}}
 function erase(k){let s=current(),d=dates(s)[k];if(confirm('刪除 '+d+' 的紀錄？')){delete s.manual[d];delete s.prices[d];s.hidden.push(d);save($('pick').selectedIndex)}}
