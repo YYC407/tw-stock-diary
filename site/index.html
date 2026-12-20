@@ -60,7 +60,15 @@ label{min-width:min(100%,11rem)}
 <details><summary>買入明細</summary><div class="scroll" id="buys"></div></details><details><summary>手動補登或修正收盤價</summary><p id="entryHint" role="status"></p><form id="entry"><label>交易日期<input type="date" id="day" required></label><label>每股收盤價<input id="price" type="number" min="0.0001" step="any" required></label><button type="submit">儲存收盤價</button></form>
 </details><header style="margin-top:20px"><h2>收盤價走勢</h2>
 <select id="period" aria-label="走勢期間"><option value="month">近一個月</option><option value="all">全部行情</option></select></header>
-<div id="chart"></div><p>漲跌依交易所公布的參考價計算。手動補登以相鄰紀錄比較，可能跨日。持股紀錄從買入日開始。</p><div id="history" class="scroll"></div></article>
+<div id="chart"></div>
+<header style="margin-top:1rem">
+<h2><label for="detailDate" style="font:inherit;color:inherit">每日明細</label></h2>
+<select id="detailDate" aria-controls="dailyDetail"></select>
+<button id="closeDetail" hidden>收起明細</button>
+</header>
+<div id="dailyDetail" hidden>
+<div id="history" class="scroll" aria-live="polite"></div>
+<p>漲跌依交易所公布的參考價計算。手動補登以相鄰紀錄比較，可能跨日。持股紀錄從買入日開始。</p></div></article>
 <p>資料只存於此瀏覽器，清除瀏覽資料可能遺失紀錄。請定期匯出備份。</p></main>
 <script>
 const $=id=>document.getElementById(id), key='twStockDiary.v2'
@@ -208,15 +216,34 @@ $('buys').innerHTML=table('買入日期 股數 每股買價 買入金額 操作'
  b.date,fmt(b.qty),fmt(b.cost),fmt(b.qty*b.cost),
  lots(s).length>1?'<button onclick="undoBuy('+i+')">刪除此筆</button>':'—'
 ]).reverse())
-$('history').innerHTML=table('日期 收盤 漲跌 漲跌幅 當日股數 平均成本 當日損益 累計損益 操作',ds.map((d,k)=>{
+const picker=$('detailDate')
+const previous=picker.dataset.stock===s.name?picker.value:''
+picker.dataset.stock=s.name
+picker.replaceChildren(new Option(ds.length?'請選擇日期':'尚無收盤紀錄',''),
+ ...ds.slice().reverse().map(d=>new Option(d,d)))
+picker.disabled=!ds.length
+picker.value=ds.includes(previous)?previous:''
+function showDay(){
+ const d=picker.value,k=ds.indexOf(d)
+ $('dailyDetail').hidden=$('closeDetail').hidden=k<0
+ $('history').replaceChildren()
+ if(k<0)return
 let v=vs[k],diff=market[s.name]?.changes?.[d]??null
 if(d in s.manual)diff=k?v-vs[k-1]:null
 const pos=position(s,d)
 const todayBuys=lots(s).filter(b=>b.date===d)
 const prior=pos.qty-todayBuys.reduce((n,b)=>n+b.qty,0)
 const daily=prior&&diff==null?null:prior*diff+todayBuys.reduce((n,b)=>n+(v-b.cost)*b.qty,0)
-return [d,fmt(v),change(diff),change(diff!=null&&v>diff?diff/(v-diff)*100:null,true),fmt(pos.qty),fmt(pos.cost),change(daily),change(v*pos.qty-pos.amount),'<button onclick="erase('+k+')">刪除</button>']
-}).reverse())
+$('history').innerHTML=table('日期 收盤 漲跌 漲跌幅 當日股數 平均成本 當日損益 累計損益 操作',[[d,fmt(v),change(diff),change(diff!=null&&v>diff?diff/(v-diff)*100:null,true),fmt(pos.qty),fmt(pos.cost),change(daily),change(v*pos.qty-pos.amount),'<button onclick="erase('+k+')">刪除</button>']
+])
+}
+picker.onchange=showDay
+$('closeDetail').onclick=()=>{
+ picker.value=''
+ showDay()
+ picker.focus()
+}
+showDay()
 drawChart()
 }
 $('period').onchange=drawChart
