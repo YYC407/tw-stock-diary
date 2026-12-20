@@ -42,6 +42,16 @@ label{min-width:min(100%,11rem)}
 .zoom [aria-pressed=true]{background:#07675e;color:white}
 .zoom button:disabled{color:#68747a;background:#eee}
 #quote{display:block;font-weight:bold;background:#e1efee;padding:10px;border-radius:12px}
+
+#calendar{width:min(98vw,30rem);max-width:98vw;padding:10px;border:0;border-radius:16px;color:inherit}
+#calendar::backdrop{background:#102e42aa}
+#calendar header{gap:6px}
+#calendar select{padding:7px}
+#calDays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center;font-size:min(1rem,7vw)}
+#calDays button{padding:0;min-height:46px;font-weight:bold;background:#d5f4ec;color:#00574f;border-color:#7fb9ae}
+#calDays button:disabled{background:#f4f5f6;color:#737e88;border-color:transparent;cursor:default;font-weight:400}
+#calDays button[aria-pressed=true],#detailDate{background:#08675f;color:white}
+#calendar p{margin:6px 0}
 </style>
 <main><header><h1>台股日誌</h1><button id="download">匯出 CSV ↓</button></header>
 <div class="sizes" role="group" aria-label="調整字體大小">
@@ -62,8 +72,16 @@ label{min-width:min(100%,11rem)}
 <select id="period" aria-label="走勢期間"><option value="month">近一個月</option><option value="all">全部行情</option></select></header>
 <div id="chart"></div>
 <header style="margin-top:1rem">
-<h2><label for="detailDate" style="font:inherit;color:inherit">每日明細</label></h2>
-<select id="detailDate" aria-controls="dailyDetail"></select>
+<h2>每日明細</h2>
+<button id="detailDate" aria-haspopup="dialog" aria-controls="calendar">選擇日期</button>
+<dialog id="calendar" aria-labelledby="calTitle">
+<header><h2 id="calTitle">選擇日期</h2><button id="calClose">關閉</button></header>
+<header><select id="calYear" aria-label="年份"></select><select id="calMonth" aria-label="月份"></select></header>
+<div class="zoom"><button id="calPrev">上個月</button><button id="calNext">下個月</button></div>
+<p>點綠色日期查看明細</p>
+<div id="calDays"></div>
+<button id="calLatest" style="margin-top:10px">查看最新一筆</button>
+</dialog>
 <button id="closeDetail" hidden>收起明細</button>
 </header>
 <div id="dailyDetail" hidden>
@@ -219,12 +237,62 @@ $('buys').innerHTML=table('買入日期 股數 每股買價 買入金額 操作'
 const picker=$('detailDate')
 const previous=picker.dataset.stock===s.name?picker.value:''
 picker.dataset.stock=s.name
-picker.replaceChildren(new Option(ds.length?'請選擇日期':'尚無收盤紀錄',''),
- ...ds.slice().reverse().map(d=>new Option(d,d)))
+const cal=$('calendar'),year=$('calYear'),month=$('calMonth')
+const months=[...new Set(ds.map(d=>d.slice(0,7)))]
+const available=new Set(ds)
+function choose(d){
+ picker.value=d
+ showDay()
+ cal.close()
+ picker.focus()
+}
+function openMonth(ym){
+ const [y,m]=ym.split('-').map(Number)
+ const index=months.indexOf(ym)
+ year.value=String(y)
+ month.replaceChildren(...months.filter(v=>v.startsWith(y+'-')).map(v=>new Option(Number(v.slice(5))+' 月',v)))
+ month.value=ym
+ $('calPrev').disabled=index===0
+ $('calNext').disabled=index===months.length-1
+ $('calPrev').onclick=()=>openMonth(months[index-1])
+ $('calNext').onclick=()=>openMonth(months[index+1])
+ const grid=$('calDays')
+ grid.replaceChildren()
+ for(const weekday of '日一二三四五六'){
+  const label=document.createElement('span')
+  label.textContent=weekday
+  grid.append(label)
+ }
+ const first=new Date(y,m-1,1).getDay()
+ const length=new Date(y,m,0).getDate()
+ for(let n=1;n<=length;n++){
+  const d=ym+'-'+String(n).padStart(2,'0')
+  const btn=document.createElement('button')
+  if(n===1)btn.style.gridColumnStart=first+1
+  btn.textContent=n
+  btn.disabled=!available.has(d)
+  btn.setAttribute('aria-label',d)
+  btn.setAttribute('aria-pressed',String(d===picker.value))
+  btn.onclick=()=>choose(d)
+  grid.append(btn)
+ }
+}
+year.replaceChildren(...[...new Set(months.map(v=>v.slice(0,4)))].reverse().map(y=>new Option(y+' 年',y)))
+year.onchange=()=>openMonth(months.find(v=>v===year.value+month.value.slice(4))||months.find(v=>v.startsWith(year.value+'-')))
+month.onchange=()=>openMonth(month.value)
+$('calLatest').onclick=()=>choose(ds.at(-1))
+$('calClose').onclick=()=>cal.close()
+picker.onclick=()=>{
+ openMonth((picker.value||ds.at(-1)).slice(0,7))
+ cal.showModal()
+ cal.scrollTop=0
+}
+if(cal.open)cal.close()
 picker.disabled=!ds.length
 picker.value=ds.includes(previous)?previous:''
 function showDay(){
  const d=picker.value,k=ds.indexOf(d)
+ picker.textContent=picker.disabled?'尚無收盤紀錄':d?d+' 換日期':'選擇日期'
  $('dailyDetail').hidden=$('closeDetail').hidden=k<0
  $('history').replaceChildren()
  if(k<0)return
@@ -237,7 +305,7 @@ const daily=prior&&diff==null?null:prior*diff+todayBuys.reduce((n,b)=>n+(v-b.cos
 $('history').innerHTML=table('日期 收盤 漲跌 漲跌幅 當日股數 平均成本 當日損益 累計損益 操作',[[d,fmt(v),change(diff),change(diff!=null&&v>diff?diff/(v-diff)*100:null,true),fmt(pos.qty),fmt(pos.cost),change(daily),change(v*pos.qty-pos.amount),'<button onclick="erase('+k+')">刪除</button>']
 ])
 }
-picker.onchange=showDay
+
 $('closeDetail').onclick=()=>{
  picker.value=''
  showDay()
