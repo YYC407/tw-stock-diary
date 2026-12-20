@@ -50,22 +50,27 @@ label{min-width:min(100%,11rem)}
 <button id="larger">字大一點</button>
 </div>
 <header><p id="status">正在同步上市、上櫃收盤價…</p><button onclick="sync()">更新行情</button></header><section><div>持股市值 · NT$<strong id="value"></strong></div><div>累計未實現損益<strong id="profit"></strong></div><div>總報酬率<strong id="rate"></strong></div></section>
-<article><details id="add"><summary>＋ 新增持股</summary><form id="holding">
+<div role="status" id="saved" style="padding:12px;background:#e1efee;border-radius:12px;font-weight:bold">正在讀取本機紀錄…</div>
+<article><details id="add"><summary>＋ 新增持股</summary><p id="holdingHint" role="status"></p><form id="holding">
 <label>股票代號<input id="symbol" required pattern="[0-9]{4}[A-Za-z0-9]{0,2}" placeholder="例如 2330"></label>
 <label>買入日期<input type="date" id="start" required></label><label>持有股數<input id="qty" required type="number" min="1" max="100000000000"></label>
 <label>每股平均成本<input id="cost" required type="number" min="0.0001" step="any"></label><button type="submit">新增持股</button></form></details>
 <div class="scroll" id="list"></div><small>尚無收盤價時以成本估算。每檔採用其最新紀錄，未計股息及稅費。</small></article>
 <article id="journal" hidden><header><h2>每日收盤紀錄</h2><select id="pick" aria-label="選擇股票"></select></header>
-<details><summary>手動補登或修正收盤價</summary><form id="entry"><label>交易日期<input type="date" id="day" required></label><label>每股收盤價<input id="price" type="number" min="0.0001" step="any" required></label><button type="submit">儲存收盤價</button></form>
+<details><summary>手動補登或修正收盤價</summary><p id="entryHint" role="status"></p><form id="entry"><label>交易日期<input type="date" id="day" required></label><label>每股收盤價<input id="price" type="number" min="0.0001" step="any" required></label><button type="submit">儲存收盤價</button></form>
 </details><header style="margin-top:20px"><h2>收盤價走勢</h2>
 <select id="period" aria-label="走勢期間"><option value="month">近一個月</option><option value="all">全部行情</option></select></header>
 <div id="chart"></div><p>漲跌依交易所公布的參考價計算。手動補登以相鄰紀錄比較，可能跨日。持股紀錄從買入日開始。</p><div id="history" class="scroll"></div></article>
 <p>資料只存於此瀏覽器，清除瀏覽資料可能遺失紀錄。請定期匯出備份。</p></main>
 <script>
 const $=id=>document.getElementById(id), key='twStockDiary.v2'
+const warning='此瀏覽器無法儲存，請先不要關閉網頁。'
+function readLocal(k){
+ try{return localStorage.getItem(k)}catch{$('saved').textContent=warning;return null}
+}
 const sizeKey='twStockDiary.font'
 const levels=[100,112.5,125,150,175,200]
-let level=levels.indexOf(Number(localStorage.getItem(sizeKey)))
+let level=levels.indexOf(Number(readLocal(sizeKey)))
 if(level<0)level=2
 function applySize(){
  document.documentElement.style.fontSize=levels[level]+'%'
@@ -77,11 +82,52 @@ for(const [id,step] of [['smaller',-1],['larger',1]]){
  $(id).onclick=()=>{
   level+=step
   applySize()
-  localStorage.setItem(sizeKey,levels[level])
+  try{localStorage.setItem(sizeKey,levels[level])}catch{$("saved").textContent=warning}
  }
 }
 applySize()
-let data=JSON.parse(localStorage.getItem(key)||'[]')
+let stored=readLocal(key)
+let data=JSON.parse(stored||'[]')
+function savedStatus(){
+ if($('saved').textContent!==warning)$('saved').textContent=data.length?'✓ 已儲存 '+data.length+' 檔持股。關閉後用同一台裝置、同一個瀏覽器開啟即可。':'新增持股後會自動儲存在此瀏覽器。'
+}
+savedStatus()
+const selectionKey=key+'.selected'
+const draftKey=form=>key+'.draft.'+(form==='holding'?'holding':'price.'+current().name)
+const fields={holding:['symbol','start','qty','cost'],entry:['day','price']}
+function hint(form,hasDraft){
+ $(form+'Hint').textContent=hasDraft?(form==='holding'?'已暫存草稿，請按「新增持股」才會計入。':'已暫存草稿，請按「儲存收盤價」才會套用。'):''
+}
+for(const form of Object.keys(fields)){
+ $(form).oninput=()=>{
+  const draft=Object.fromEntries(fields[form].map(id=>[id,$(id).value]))
+  try{
+   localStorage.setItem(draftKey(form),JSON.stringify(draft))
+   hint(form,true)
+  }catch{$(form+'Hint').textContent='草稿未儲存。'+warning}
+ }
+}
+function restore(form){
+ if(form==='entry'&&!current())return
+ const draft=JSON.parse(readLocal(draftKey(form))||'null')
+ if(form==='entry'){
+  $('price').value=''
+  $('day').value=$('day').max
+  try{localStorage.setItem(selectionKey,current().name)}catch{}
+ }
+ if(draft){
+  for(const id of fields[form])$(id).value=draft[id]
+  $(form).closest('details').open=true
+ }
+ hint(form,!!draft)
+}
+function persist(){
+ if(localStorage.getItem(key)!==stored)throw Error('另一個分頁已更新持股，請重新整理。')
+ const next=JSON.stringify(data)
+ localStorage.setItem(key,next)
+ stored=next
+ savedStatus()
+}
 const now=new Date()
 $('start').max=$('start').value=$('day').max=$('day').value=new Date(now-now.getTimezoneOffset()*60000).toISOString().slice(0,10)
 const fmt=x=>x.toLocaleString('zh-TW',{maximumFractionDigits:4})
@@ -105,18 +151,24 @@ async function sync(){
   $('status').textContent='上市・上櫃  ｜  最新行情 '+latest+'  ·  個股以表列日期為準'
   const selected=Math.max(0,$('pick').selectedIndex)
   render(selected)
-  if(data.length)localStorage.setItem(key,JSON.stringify(data))
+  if(data.length&&readLocal(key)===stored)persist()
  }catch{$('status').textContent='同步失敗，請稍後重試。現有紀錄仍可查看。'}
 }
 const dates=s=>Object.keys(s.prices).sort()
 const current=()=>data[$('pick').selectedIndex]
 function table(headers,rows){return '<table><tr>'+headers.split(' ').map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.map(row=>'<tr>'+row.map((x,i)=>'<td data-label="'+headers.split(' ')[i]+'">'+x+'</td>').join('')+'</tr>').join('')+'</table>'}
 function save(i){
-try{localStorage.setItem(key,JSON.stringify(data))}catch{alert('儲存失敗，請檢查瀏覽器儲存空間與權限。');location.reload();return}
-render(i)}
+ try{persist()}catch(err){
+  data=JSON.parse(stored||'[]')
+  alert(err.name==='Error'?err.message:warning)
+  return false
+ }
+ render(i)
+ return true
+}
 function render(i=0){
 if(Object.keys(market).length)data.forEach(hydrate)
-$('add').open=!data.length
+if(!data.length)$('add').open=true
 $('journal').hidden=!data.length
 $('pick').replaceChildren(...data.map(s=>new Option(s.name+" "+(market[s.name]?.name||""))))
 $('pick').selectedIndex=i
@@ -287,7 +339,8 @@ function drawChart(){
 const dateObserver=new ResizeObserver(entries=>{
  for(const {target} of entries)if(target.isConnected)target.refresh()
 })
-function removeStock(j){if(confirm('確定移除 '+data[j].name+' 和所有收盤紀錄？')){data.splice(j,1);save(0)}}
+function removeStock(j){if(confirm('確定移除 '+data[j].name+' 和所有收盤紀錄？')){const removed=data.splice(j,1)[0]
+if(save(0)){localStorage.removeItem(key+'.draft.price.'+removed.name);restore('entry')}}}
 function erase(k){let s=current(),d=dates(s)[k];if(confirm('刪除 '+d+' 的紀錄？')){delete s.manual[d];delete s.prices[d];s.hidden.push(d);save($('pick').selectedIndex)}}
 $('holding').onsubmit=e=>{
 e.preventDefault()
@@ -295,18 +348,30 @@ let name=$('symbol').value.trim().toUpperCase()
 if(!name||data.some(s=>s.name===name))return alert('請輸入尚未新增的股票。')
 if(Object.keys(market).length&&!market[name]&&!confirm('行情中查無此代號，仍要手動追蹤嗎？'))return
 data.push({name,start:$('start').value,manual:{},hidden:[],qty:+$('qty').value,cost:+$('cost').value,prices:{}})
-save(data.length-1);e.target.reset();$('start').value=$('start').max;$('price').value=''}
-$('pick').onchange=()=>{$('price').value='';render($('pick').selectedIndex)}
+if(!save(data.length-1))return
+localStorage.removeItem(draftKey('holding'))
+hint('holding',false)
+e.target.reset()
+$('add').open=false
+$('start').value=$('start').max
+restore('entry')}
+$('pick').onchange=()=>{render($('pick').selectedIndex);restore('entry')}
 $('entry').onsubmit=e=>{
 e.preventDefault()
 let s=current(),d=$('day').value
 if(s.prices[d]&&!confirm('覆寫原收盤價 '+s.prices[d]+'？'))return
-s.manual[d]=s.prices[d]=+$('price').value;save($('pick').selectedIndex);$('price').value=''}
+s.manual[d]=s.prices[d]=+$('price').value;if(!save($('pick').selectedIndex))return
+localStorage.removeItem(draftKey('entry'))
+hint('entry',false)
+$('price').value=''}
 $('download').onclick=()=>{
 let lines=['股票,股數,平均成本,日期,收盤價']
 for(let s of data)for(let d of dates(s).length?dates(s):[''])lines.push(['"\''+s.name.replaceAll('"','""')+'"',s.qty,s.cost,d,s.prices[d]].join(','))
 let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv'}));a.download='台股日誌.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
-render()
+const selectedName=readLocal(selectionKey)
+render(Math.max(0,data.findIndex(s=>s.name===selectedName)))
+restore('holding')
+restore('entry')
 sync()
 setInterval(sync,15*60*1000)
 </script></html>
