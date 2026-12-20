@@ -26,6 +26,14 @@ label{min-width:min(100%,11rem)}
  .sizes button{flex:1;padding:8px 2px}
  form>*{width:100%}
 }
+
+.axes{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.8rem .45rem;margin:1.3rem 0 .6rem;font-variant-numeric:tabular-nums}
+.scale{display:flex;flex-direction:column;justify-content:space-between;text-align:right}
+.scale span{line-height:0}
+.plot{position:relative;height:14rem;background:#f4faf9}
+.plot svg{position:absolute;inset:0;height:100%;margin:0;overflow:visible}
+.dates{grid-column:2;position:relative;height:1.7rem;white-space:nowrap}
+.dates span{position:absolute;transform:translateX(-50%)}
 </style>
 <main><header><h1>台股日誌</h1><button id="download">匯出 CSV ↓</button></header>
 <div class="sizes" role="group" aria-label="調整字體大小">
@@ -125,6 +133,7 @@ drawChart()
 }
 $('period').onchange=drawChart
 function drawChart(){
+ dateObserver.disconnect()
  const stock=current()
  const prices={...market[stock.name]?.prices,...stock.manual}
  for(const day of stock.hidden)delete prices[day]
@@ -142,19 +151,52 @@ function drawChart(){
  }
  const low=Math.min(...values),high=Math.max(...values)
  const first=values[0],last=values.at(-1)
- const points=values.map((v,i)=>[800*i/(values.length-1),high===low?90:165-150*(v-low)/(high-low)].join(',')).join(' ')
+ const raw=Math.max((high-low)/6,high===low?low*.01:0,.0001)
+ const base=10**Math.floor(Math.log10(raw))
+ const step=Math.max(.0001,Math.round(base*[1,1.25,1.5,2,2.5,3,4,5,6,8,10].find(n=>n*base>=raw)*10000)/10000)
+ const bottom=Math.max(0,Math.floor(low/step+1e-9)-(high===low?3:0))*step
+ const count=Math.max(6,Math.ceil((high-bottom)/step-1e-9))
+ const ticks=Array.from({length:count+1},(_,i)=>bottom+(count-i)*step)
+ const points=values.map((v,i)=>[800*i/(values.length-1),100*(1-(v-bottom)/(count*step))].join(',')).join(' ')
  chart.innerHTML=`
   <p>${days[0]} 至 ${days.at(-1)}（${days.length} 筆）<br>
   收盤 ${fmt(first)} → ${fmt(last)} 元　期間漲跌 ${change((last-first)/first*100,true)}</p>
-  <div>最高 ${fmt(high)} 元</div>
-  <svg style="height:180px;margin:0;background:#f4faf9" viewBox="0 0 800 180" preserveAspectRatio="none" role="img" aria-label="收盤價從 ${fmt(first)} 元到 ${fmt(last)} 元">
-   <path d="M0 15H800 M0 90H800 M0 165H800" stroke="#c2dad6" stroke-dasharray="6 5"/>
-   <polyline fill="none" stroke="#07675e" stroke-width="4" stroke-linejoin="round" vector-effect="non-scaling-stroke" points="${points}"/>
-  </svg>
-  <div>最低 ${fmt(low)} 元</div>
-  <div id="range"><span>${days[0].slice(5)}</span><span>${days.at(-1).slice(5)}</span></div>
+  <div>股價（元）</div>
+  <div class="axes">
+   <div class="scale">${ticks.map(v=>`<span>${fmt(v)}</span>`).join('')}</div>
+   <div class="plot">
+    <svg viewBox="0 0 800 100" preserveAspectRatio="none" role="img" aria-label="收盤價從 ${fmt(first)} 元到 ${fmt(last)} 元">
+     ${ticks.map((_,i)=>`<path d="M0 ${100*i/count}H800" stroke="#abcbc6" vector-effect="non-scaling-stroke"/>`).join('')}
+     <g id="guides"></g>
+     <polyline fill="none" stroke="#07675e" stroke-width="4" stroke-linejoin="round" vector-effect="non-scaling-stroke" points="${points}"/>
+    </svg>
+   </div>
+   <div class="dates"></div>
+  </div>
+  <div id="range"><span>最低 ${fmt(low)} 元</span><span>最高 ${fmt(high)} 元</span></div>
   ${days[0]<stock.start?'<small>圖中包含買入前的股價，期間漲跌不代表個人損益。</small>':''}`
+ const axis=chart.querySelector('.dates')
+ axis.days=days
+ dateObserver.observe(axis)
 }
+const dateObserver=new ResizeObserver(entries=>{
+ for(const {target:axis,contentRect} of entries){
+  if(!axis.isConnected||!contentRect.width)continue
+  const days=axis.days
+  const unit=parseFloat(getComputedStyle(axis).fontSize)
+  const width=contentRect.width
+  const n=Math.min(8,days.length,Math.max(2,Math.floor(width/(unit*4.8))))
+  const indices=Array.from({length:n},(_,i)=>Math.round(i*(days.length-1)/(n-1)))
+  axis.innerHTML=indices.map(i=>`<span style="left:${100*i/(days.length-1)}%">${days[i].slice(5).replace('-','/')}</span>`).join('')
+  const labels=Array.from(axis.children)
+  labels.at(-1).style.transform='translateX(-100%)'
+  if(width<unit*5.5){
+   labels.at(-1).style.top='1.65rem'
+   axis.style.height='3.4rem'
+  }else axis.style.height='1.7rem'
+  $('guides').innerHTML=indices.map(i=>`<path d="M${800*i/(days.length-1)} 0V100" stroke="#85aca8" stroke-dasharray="4 5" vector-effect="non-scaling-stroke"/>`).join('')
+ }
+})
 function removeStock(j){if(confirm('確定移除 '+data[j].name+' 和所有收盤紀錄？')){data.splice(j,1);save(0)}}
 function erase(k){let s=current(),d=dates(s)[k];if(confirm('刪除 '+d+' 的紀錄？')){delete s.manual[d];delete s.prices[d];s.hidden.push(d);save($('pick').selectedIndex)}}
 $('holding').onsubmit=e=>{
