@@ -51,13 +51,13 @@ label{min-width:min(100%,11rem)}
 </div>
 <header><p id="status">正在同步上市、上櫃收盤價…</p><button onclick="sync()">更新行情</button></header><section><div>持股市值 · NT$<strong id="value"></strong></div><div>累計未實現損益<strong id="profit"></strong></div><div>總報酬率<strong id="rate"></strong></div></section>
 <div role="status" id="saved" style="padding:12px;background:#e1efee;border-radius:12px;font-weight:bold">正在讀取本機紀錄…</div>
-<article><details id="add"><summary>＋ 新增持股</summary><p id="holdingHint" role="status"></p><form id="holding">
+<article><details id="add"><summary>＋ 登記買入（含加碼）</summary><p id="holdingHint" role="status"></p><form id="holding">
 <label>股票代號<input id="symbol" required pattern="[0-9]{4}[A-Za-z0-9]{0,2}" placeholder="例如 2330"></label>
-<label>買入日期<input type="date" id="start" required></label><label>持有股數<input id="qty" required type="number" min="1" max="100000000000"></label>
-<label>每股平均成本<input id="cost" required type="number" min="0.0001" step="any"></label><button type="submit">新增持股</button></form></details>
+<label>買入日期<input type="date" id="start" required></label><label>本次買入股數<input id="qty" required type="number" min="1" max="100000000000"></label>
+<label>本次每股買價<input id="cost" required type="number" min="0.0001" step="any"></label><button type="submit">登記買入</button></form></details>
 <div class="scroll" id="list"></div><small>尚無收盤價時以成本估算。每檔採用其最新紀錄，未計股息及稅費。</small></article>
 <article id="journal" hidden><header><h2>每日收盤紀錄</h2><select id="pick" aria-label="選擇股票"></select></header>
-<details><summary>手動補登或修正收盤價</summary><p id="entryHint" role="status"></p><form id="entry"><label>交易日期<input type="date" id="day" required></label><label>每股收盤價<input id="price" type="number" min="0.0001" step="any" required></label><button type="submit">儲存收盤價</button></form>
+<details><summary>買入明細</summary><div class="scroll" id="buys"></div></details><details><summary>手動補登或修正收盤價</summary><p id="entryHint" role="status"></p><form id="entry"><label>交易日期<input type="date" id="day" required></label><label>每股收盤價<input id="price" type="number" min="0.0001" step="any" required></label><button type="submit">儲存收盤價</button></form>
 </details><header style="margin-top:20px"><h2>收盤價走勢</h2>
 <select id="period" aria-label="走勢期間"><option value="month">近一個月</option><option value="all">全部行情</option></select></header>
 <div id="chart"></div><p>漲跌依交易所公布的參考價計算。手動補登以相鄰紀錄比較，可能跨日。持股紀錄從買入日開始。</p><div id="history" class="scroll"></div></article>
@@ -89,14 +89,14 @@ applySize()
 let stored=readLocal(key)
 let data=JSON.parse(stored||'[]')
 function savedStatus(){
- if($('saved').textContent!==warning)$('saved').textContent=data.length?'✓ 已儲存 '+data.length+' 檔持股。關閉後用同一台裝置、同一個瀏覽器開啟即可。':'新增持股後會自動儲存在此瀏覽器。'
+ if($('saved').textContent!==warning)$('saved').textContent=data.length?'✓ 已儲存 '+data.length+' 檔持股。關閉後用同一台裝置、同一個瀏覽器開啟即可。':'登記買入後會自動儲存在此瀏覽器。'
 }
 savedStatus()
 const selectionKey=key+'.selected'
 const draftKey=form=>key+'.draft.'+(form==='holding'?'holding':'price.'+current().name)
 const fields={holding:['symbol','start','qty','cost'],entry:['day','price']}
 function hint(form,hasDraft){
- $(form+'Hint').textContent=hasDraft?(form==='holding'?'已暫存草稿，請按「新增持股」才會計入。':'已暫存草稿，請按「儲存收盤價」才會套用。'):''
+ $(form+'Hint').textContent=hasDraft?(form==='holding'?'已暫存草稿，請按「登記買入」才會計入。':'已暫存草稿，請按「儲存收盤價」才會套用。'):''
 }
 for(const form of Object.keys(fields)){
  $(form).oninput=()=>{
@@ -133,9 +133,29 @@ $('start').max=$('start').value=$('day').max=$('day').value=new Date(now-now.get
 const fmt=x=>x.toLocaleString('zh-TW',{maximumFractionDigits:4})
 const change=(x,pct=false)=>x==null?'—':'<span class="'+(x>0?'up':x<0?'down':'')+'">'+(x>0?'+':'')+(pct?x.toFixed(2)+'%':fmt(x))+'</span>'
 let market={}
+function lots(s){
+ return s.buys??[{date:s.start,qty:s.qty,cost:s.cost}]
+}
+function position(s,date){
+ let qty=0,amount=0
+ for(const buy of lots(s)){
+  if(date && buy.date>date)continue
+  qty+=buy.qty
+  amount+=buy.cost*buy.qty
+ }
+ return {qty,amount,cost:qty?amount/qty:0}
+}
+function recalc(s){
+ s.buys.sort((a,b)=>a.date.localeCompare(b.date))
+ s.start=s.buys[0].date
+ const pos=position(s)
+ s.qty=pos.qty
+ s.cost=pos.cost
+ for(const d of dates(s))if(d<s.start)delete s.prices[d]
+}
 function hydrate(s){
  const quote=market[s.name]
- s.prices={...s.manual}
+ s.prices=Object.fromEntries(Object.entries(s.manual).filter(([d])=>d>=s.start))
  for(const [d,v] of Object.entries(quote?.prices||{})){
    if(d>=s.start && !(d in s.manual) && !s.hidden.includes(d))s.prices[d]=v
  }
@@ -176,7 +196,7 @@ let total=0,base=0
 const rows=data.map((s,j)=>{
 let d=dates(s).at(-1),v=s.prices[d]??s.cost
 total+=v*s.qty;base+=s.cost*s.qty
-return [s.name.replaceAll('&','&amp;').replaceAll('<','&lt;'),market[s.name]?.name?.replaceAll('&','&amp;').replaceAll('<','&lt;')||'待確認',fmt(s.qty),fmt(s.cost),d||'—',d?fmt(v):'—',change((v-s.cost)*s.qty),'<button onclick="removeStock('+j+')">移除</button>']})
+return [s.name.replaceAll('&','&amp;').replaceAll('<','&lt;'),market[s.name]?.name?.replaceAll('&','&amp;').replaceAll('<','&lt;')||'待確認',fmt(s.qty),fmt(s.cost),d||'—',d?fmt(v):'—',change((v-s.cost)*s.qty),'<button onclick="more('+j+')">加碼</button> <button onclick="removeStock('+j+')">移除</button>']})
 $('list').innerHTML=data.length?table('股票 名稱 股數 均價 最新日期 收盤 未實現損益 操作',rows):'<p>新增第一檔股票後，就能開始記錄每日收盤價。</p>'
 $('value').textContent=fmt(total)
 $('profit').innerHTML=change(total-base)
@@ -184,10 +204,18 @@ $('rate').innerHTML=change(base?(total-base)/base*100:null,true)
 if(!data.length)return
 $('day').min=current().start
 let s=current(),ds=dates(s),vs=ds.map(d=>s.prices[d])
-$('history').innerHTML=table('日期 收盤 漲跌 漲跌幅 持股增減金額 累計損益 操作',ds.map((d,k)=>{
+$('buys').innerHTML=table('買入日期 股數 每股買價 買入金額 操作',lots(s).map((b,i)=>[
+ b.date,fmt(b.qty),fmt(b.cost),fmt(b.qty*b.cost),
+ lots(s).length>1?'<button onclick="undoBuy('+i+')">刪除此筆</button>':'—'
+]).reverse())
+$('history').innerHTML=table('日期 收盤 漲跌 漲跌幅 當日股數 平均成本 當日損益 累計損益 操作',ds.map((d,k)=>{
 let v=vs[k],diff=market[s.name]?.changes?.[d]??null
 if(d in s.manual)diff=k?v-vs[k-1]:null
-return [d,fmt(v),change(diff),change(diff!=null&&v>diff?diff/(v-diff)*100:null,true),change(diff==null?null:diff*s.qty),change((v-s.cost)*s.qty),'<button onclick="erase('+k+')">刪除</button>']
+const pos=position(s,d)
+const todayBuys=lots(s).filter(b=>b.date===d)
+const prior=pos.qty-todayBuys.reduce((n,b)=>n+b.qty,0)
+const daily=prior&&diff==null?null:prior*diff+todayBuys.reduce((n,b)=>n+(v-b.cost)*b.qty,0)
+return [d,fmt(v),change(diff),change(diff!=null&&v>diff?diff/(v-diff)*100:null,true),fmt(pos.qty),fmt(pos.cost),change(daily),change(v*pos.qty-pos.amount),'<button onclick="erase('+k+')">刪除</button>']
 }).reverse())
 drawChart()
 }
@@ -342,13 +370,40 @@ const dateObserver=new ResizeObserver(entries=>{
 function removeStock(j){if(confirm('確定移除 '+data[j].name+' 和所有收盤紀錄？')){const removed=data.splice(j,1)[0]
 if(save(0)){localStorage.removeItem(key+'.draft.price.'+removed.name);restore('entry')}}}
 function erase(k){let s=current(),d=dates(s)[k];if(confirm('刪除 '+d+' 的紀錄？')){delete s.manual[d];delete s.prices[d];s.hidden.push(d);save($('pick').selectedIndex)}}
+function more(i){
+ if(readLocal(draftKey('holding'))&&!confirm('要清除未完成的買入草稿並開始加碼嗎？'))return
+ $('holding').reset()
+ $('add').open=true
+ $('symbol').value=data[i].name
+ $('start').value=$('start').max
+ $('holding').oninput()
+ $('qty').focus()
+ $('add').scrollIntoView({block:'center'})
+}
+function undoBuy(i){
+ const s=current(),b=s.buys[i]
+ if(s.buys.length<2||!confirm('刪除 '+s.name+' 在 '+b.date+' 買入的 '+fmt(b.qty)+' 股（每股 '+fmt(b.cost)+' 元）？'))return
+ s.buys.splice(i,1)
+ recalc(s)
+ save($('pick').selectedIndex)
+}
 $('holding').onsubmit=e=>{
 e.preventDefault()
 let name=$('symbol').value.trim().toUpperCase()
-if(!name||data.some(s=>s.name===name))return alert('請輸入尚未新增的股票。')
-if(Object.keys(market).length&&!market[name]&&!confirm('行情中查無此代號，仍要手動追蹤嗎？'))return
-data.push({name,start:$('start').value,manual:{},hidden:[],qty:+$('qty').value,cost:+$('cost').value,prices:{}})
-if(!save(data.length-1))return
+const buy={date:$('start').value,qty:+$('qty').value,cost:+$('cost').value}
+let stock=data.find(s=>s.name===name)
+if(stock){
+ const previous=lots(stock)
+ const repeated=previous.some(b=>b.date===buy.date&&b.qty===buy.qty&&b.cost===buy.cost)
+ if(!confirm((repeated?'已有相同紀錄，請確認沒有重複登記。\n':'')+name+' 在 '+buy.date+' 加碼 '+fmt(buy.qty)+' 股，每股 '+fmt(buy.cost)+' 元，合計持有 '+fmt(stock.qty+buy.qty)+' 股。確定登記？'))return
+ stock.buys=[...previous,buy]
+}else{
+ if(Object.keys(market).length&&!market[name]&&!confirm('行情中查無此代號，仍要手動追蹤嗎？'))return
+ stock={name,manual:{},hidden:[],prices:{},buys:[buy]}
+ data.push(stock)
+}
+recalc(stock)
+if(!save(data.indexOf(stock)))return
 localStorage.removeItem(draftKey('holding'))
 hint('holding',false)
 e.target.reset()
@@ -365,8 +420,15 @@ localStorage.removeItem(draftKey('entry'))
 hint('entry',false)
 $('price').value=''}
 $('download').onclick=()=>{
-let lines=['股票,股數,平均成本,日期,收盤價']
-for(let s of data)for(let d of dates(s).length?dates(s):[''])lines.push(['"\''+s.name.replaceAll('"','""')+'"',s.qty,s.cost,d,s.prices[d]].join(','))
+let lines=['股票,類型,日期,股數,每股成本,收盤價']
+for(const s of data){
+ const code='"\''+s.name.replaceAll('"','""')+'"'
+ for(const b of lots(s))lines.push([code,'買入',b.date,b.qty,b.cost,''].join(','))
+ for(const d of dates(s)){
+  const pos=position(s,d)
+  lines.push([code,'收盤',d,pos.qty,pos.cost,s.prices[d]].join(','))
+ }
+}
 let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv'}));a.download='台股日誌.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
 const selectedName=readLocal(selectionKey)
 render(Math.max(0,data.findIndex(s=>s.name===selectedName)))
