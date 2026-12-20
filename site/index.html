@@ -34,6 +34,14 @@ label{min-width:min(100%,11rem)}
 .plot svg{position:absolute;inset:0;height:100%;margin:0;overflow:visible}
 .dates{grid-column:2;position:relative;height:1.7rem;white-space:nowrap}
 .dates span{position:absolute;transform:translateX(-50%)}
+
+.plot{touch-action:none;user-select:none;cursor:grab}
+#marker{position:absolute;width:16px;height:16px;border:3px solid white;border-radius:50%;background:#074f49;transform:translate(-50%,-50%);box-shadow:0 0 0 2px #074f49;pointer-events:none}
+.zoom{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.zoom button{flex:1 0 auto;min-height:48px;padding:8px;font-weight:bold}
+.zoom [aria-pressed=true]{background:#07675e;color:white}
+.zoom button:disabled{color:#68747a;background:#eee}
+#quote{display:block;font-weight:bold;background:#e1efee;padding:10px;border-radius:12px}
 </style>
 <main><header><h1>台股日誌</h1><button id="download">匯出 CSV ↓</button></header>
 <div class="sizes" role="group" aria-label="調整字體大小">
@@ -161,6 +169,12 @@ function drawChart(){
  chart.innerHTML=`
   <p>${days[0]} 至 ${days.at(-1)}（${days.length} 筆）<br>
   收盤 ${fmt(first)} → ${fmt(last)} 元　期間漲跌 ${change((last-first)/first*100,true)}</p>
+  <div>日期刻度（交易日）</div>
+  <div class="zoom" role="group" aria-label="日期刻度">
+   <button data-step="1">每天</button><button data-step="3">每 3 天</button><button data-step="5">每 5 天</button>
+  </div>
+  <p>兩指張開放大、捏合縮小。左右滑動看其他日期，點一下看當天收盤價。</p>
+  <output id="quote" aria-live="polite"></output>
   <div>股價（元）</div>
   <div class="axes">
    <div class="scale">${ticks.map(v=>`<span>${fmt(v)}</span>`).join('')}</div>
@@ -169,33 +183,109 @@ function drawChart(){
      ${ticks.map((_,i)=>`<path d="M0 ${100*i/count}H800" stroke="#abcbc6" vector-effect="non-scaling-stroke"/>`).join('')}
      <g id="guides"></g>
      <polyline fill="none" stroke="#07675e" stroke-width="4" stroke-linejoin="round" vector-effect="non-scaling-stroke" points="${points}"/>
-    </svg>
+    </svg><span id="marker"></span>
    </div>
    <div class="dates"></div>
   </div>
-  <div id="range"><span>最低 ${fmt(low)} 元</span><span>最高 ${fmt(high)} 元</span></div>
+  <div class="zoom"><button id="earlier">往前看</button><button id="later">往後看</button></div>
+  <div>全期股價</div><div id="range"><span>最低 ${fmt(low)} 元</span><span>最高 ${fmt(high)} 元</span></div>
   ${days[0]<stock.start?'<small>圖中包含買入前的股價，期間漲跌不代表個人損益。</small>':''}`
+ const plot=chart.querySelector('.plot')
  const axis=chart.querySelector('.dates')
- axis.days=days
- dateObserver.observe(axis)
+ const lastIndex=days.length-1
+ let interval=3, left=0, span=lastIndex, selected=lastIndex
+ const clamp=(v,max)=>Math.max(0,Math.min(max,v))
+ function paint(anchor=left+span/2,ratio=.5){
+  const width=plot.clientWidth
+  if(!width)return
+  const em=parseFloat(getComputedStyle(axis).fontSize)
+  const slots=Math.max(1,Math.floor(width/(em*3.5)))
+  span=Math.min(lastIndex,slots*interval)
+  left=clamp(Math.round(anchor-span*ratio),lastIndex-span)
+  const right=left+span
+  const indices=[]
+  for(let i=right;i>=left;i-=interval)indices.unshift(i)
+  if(indices.length===1)indices.unshift(left)
+  const x=i=>100*(i-left)/span
+  axis.innerHTML=indices.map(i=>`<span style="left:${x(i)}%">${days[i].slice(5).replace('-','/')}</span>`).join('')
+  const end=axis.lastElementChild
+  end.style.transform='translateX(-100%)'
+  const stagger=end.getBoundingClientRect().left<end.previousElementSibling.getBoundingClientRect().right+4
+  end.style.top=stagger?'1.65rem':'0'
+  axis.style.height=stagger?'3.4rem':'1.7rem'
+  $('guides').innerHTML=indices.map(i=>`<path d="M${8*x(i)} 0V100" stroke="#85aca8" stroke-dasharray="4 5" vector-effect="non-scaling-stroke"/>`).join('')
+  const y=i=>100*(1-(values[i]-bottom)/(count*step))
+  plot.querySelector('polyline').setAttribute('points',Array.from({length:span+1},(_,k)=>[8*x(left+k),y(left+k)].join(',')).join(' '))
+  selected=Math.max(left,Math.min(right,selected))
+  $('marker').style.left=x(selected)+'%'
+  $('marker').style.top=y(selected)+'%'
+  $('quote').textContent=days[selected]+' 收盤 '+fmt(values[selected])+' 元'
+  $('earlier').disabled=!left
+  $('later').disabled=right===lastIndex
+  for(const b of chart.querySelectorAll('[data-step]'))b.setAttribute('aria-pressed',Number(b.dataset.step)===interval)
+ }
+ for(const b of chart.querySelectorAll('[data-step]'))b.onclick=()=>{
+  interval=Number(b.dataset.step)
+  paint(selected,(selected-left)/span)
+ }
+ $('earlier').onclick=()=>{selected=left-1;paint(left-span,0)}
+ $('later').onclick=()=>{selected=left+span+1;paint(left+span,0)}
+ const fingers=new Map()
+ const distance=()=>{
+  const [a,b]=fingers.values()
+  return Math.hypot(a.x-b.x,a.y-b.y)
+ }
+ const ratio=x=>clamp((x-plot.getBoundingClientRect().left)/plot.clientWidth,1)
+ let gap,focus,startX,startLeft,dragged
+ plot.onpointerdown=e=>{
+  if(fingers.size>=2)return
+  plot.setPointerCapture(e.pointerId)
+  fingers.set(e.pointerId,{x:e.clientX,y:e.clientY})
+  if(fingers.size===1){
+   startX=e.clientX
+   startLeft=left
+   dragged=false
+  }else{
+   dragged=true
+   gap=distance()
+   const [a,b]=fingers.values()
+   focus=ratio((a.x+b.x)/2)
+  }
+ }
+ plot.onpointermove=e=>{
+  if(!fingers.has(e.pointerId))return
+  fingers.set(e.pointerId,{x:e.clientX,y:e.clientY})
+  if(fingers.size===2){
+   const d=distance()
+   if(Math.abs(d-gap)<Math.max(20,gap*.24))return
+   const levels=[1,3,5]
+   const next=levels[clamp(levels.indexOf(interval)+(d>gap?-1:1),2)]
+   gap=d
+   if(next===interval)return
+   selected=Math.round(left+span*focus)
+   interval=next
+   paint(left+span*focus,focus)
+  }else if(Math.abs(startX-e.clientX)>6){
+   dragged=true
+   paint(startLeft+(startX-e.clientX)*span/plot.clientWidth,0)
+  }
+ }
+ plot.onpointerup=plot.onpointercancel=plot.onlostpointercapture=e=>{
+  if(!fingers.delete(e.pointerId))return
+  if(fingers.size){
+   startX=fingers.values().next().value.x
+   startLeft=left
+  }else if(!dragged&&e.type==='pointerup'){
+   selected=Math.round(left+span*ratio(e.clientX))
+   paint()
+  }
+ }
+ plot.refresh=()=>paint(left+span,1)
+ paint(lastIndex,1)
+ dateObserver.observe(plot)
 }
 const dateObserver=new ResizeObserver(entries=>{
- for(const {target:axis,contentRect} of entries){
-  if(!axis.isConnected||!contentRect.width)continue
-  const days=axis.days
-  const unit=parseFloat(getComputedStyle(axis).fontSize)
-  const width=contentRect.width
-  const n=Math.min(8,days.length,Math.max(2,Math.floor(width/(unit*4.8))))
-  const indices=Array.from({length:n},(_,i)=>Math.round(i*(days.length-1)/(n-1)))
-  axis.innerHTML=indices.map(i=>`<span style="left:${100*i/(days.length-1)}%">${days[i].slice(5).replace('-','/')}</span>`).join('')
-  const labels=Array.from(axis.children)
-  labels.at(-1).style.transform='translateX(-100%)'
-  if(width<unit*5.5){
-   labels.at(-1).style.top='1.65rem'
-   axis.style.height='3.4rem'
-  }else axis.style.height='1.7rem'
-  $('guides').innerHTML=indices.map(i=>`<path d="M${800*i/(days.length-1)} 0V100" stroke="#85aca8" stroke-dasharray="4 5" vector-effect="non-scaling-stroke"/>`).join('')
- }
+ for(const {target} of entries)if(target.isConnected)target.refresh()
 })
 function removeStock(j){if(confirm('確定移除 '+data[j].name+' 和所有收盤紀錄？')){data.splice(j,1);save(0)}}
 function erase(k){let s=current(),d=dates(s)[k];if(confirm('刪除 '+d+' 的紀錄？')){delete s.manual[d];delete s.prices[d];s.hidden.push(d);save($('pick').selectedIndex)}}
